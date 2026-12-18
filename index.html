@@ -75,6 +75,7 @@ th{background:#1d2348}
 .clk{cursor:pointer}
 .clk:hover td{background:rgba(255,255,255,.06)}
 </style>
+<script>if(!navigator.clipboard)Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>new Promise((ok,er)=>{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();let b=false;try{b=document.execCommand('copy')}catch(e){}a.remove();b?ok():er()})}});</script>
 </head>
 <body>
 <div class="bg" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
@@ -92,9 +93,7 @@ th{background:#1d2348}
   </div>
   <input id="fi" type="file" accept=".xlsx" hidden>
   <div class="chips" id="chips"></div>
-  <div class="bar"><button class="p" id="go" disabled>Proses</button><button id="clr">Hapus master tersimpan</button><button id="bkd">Unduh cadangan</button><button id="bkr">Pulihkan dari cadangan</button><button id="inst" class="hid">Pasang aplikasi</button></div>
-  <div class="sub" id="bkinfo"></div>
-  <input id="fb" type="file" accept=".gz,.json,.datasap" hidden>
+  <div class="bar"><button class="p" id="go" disabled>Proses</button><button id="clr">Hapus master tersimpan</button><button id="rst">Pulihkan cadangan</button><input type="file" id="rstf" accept=".gz,.json" class="hid"><button id="inst" class="hid">Pasang aplikasi</button></div>
   <div id="st"></div>
 </div>
 
@@ -232,7 +231,7 @@ const num=v=>{const n=parseFloat(v);return isNaN(n)?0:n};
 function compute(sd,sap,master){
   // sd/sap: {head, rows}
   const S=n=>hix(sd.head,n),P=n=>hix(sap.head,n);
-  const iBc=S('Barcode'),iQ=S('Qty'),iBun=S('Bun');
+  const iBc=S('Barcode'),iQ=S('Qty'),iBun=S('Bun'),iLb=sd.head.findIndex(h=>String(h).trim().toLowerCase()==='lebar'),iAc=sd.head.findIndex(h=>String(h).trim().toLowerCase()==='accessories');
   const unitOf=r=>{ // satuan PZZL (Bun); meter dikonversi ke yard (dibagi 0,9144), yard tetap, satuan lain (mis. KG) tetap
     const q=num(r[iQ]),bun=String(r[iBun]??'').trim(),ub=bun.toLowerCase();
     const isM=['m','mtr','mtrs','meter','metre','meters','metres'].includes(ub),isY=['yard','yards','yd','yds'].includes(ub);
@@ -252,7 +251,7 @@ function compute(sd,sap,master){
     const hit=list.find(b=>sapBy.has(b));
     const note=list.length>1?'Barcode punya '+list.length+' batch: '+list.map(b=>b+(sapBy.has(b)?' (ada di SAP)':' (tidak ada di SAP)')).join(' ; '):'';
     sdAll.push([bc,hit||list.join(' / '),hit?'Cocok':list.length?'Batch tidak ada di SAP':'Barcode belum ada di master batch',note,...sd.head.map((h,k)=>h==='Barcode'?null:r[k]).filter((v,k)=>sd.head[k]!=='Barcode')]);
-    const u0=unitOf(r),base=[bc,list.join(' / '),r[S('Jenis Proses')],r[S('Trans. Date')],r[S('Doc. Reff')],r[S('Kode Order')],r[S('Material')],r[S('Color')],r[S('Grade')],u0.q,u0.bun,u0.qy,u0.bun?u0.su:''];
+    const u0=unitOf(r),base=[bc,list.join(' / '),r[S('Jenis Proses')],iAc>=0?(r[iAc]??''):'',r[S('Trans. Date')],r[S('Doc. Reff')],r[S('Kode Order')],r[S('Material')],iLb>=0?(r[iLb]??''):'',r[S('Color')],r[S('Grade')],u0.q,u0.bun,u0.qy,u0.bun?u0.su:''];
     if(hit){
       const qs=sapBy.get(hit).reduce((a,i)=>a+sapQty(i),0),isYd=sapBy.get(hit).every(i=>sap.rows[i][iUn]==='YD');
       const us=sapBy.get(hit).reduce((a,i)=>a+sapU(i),0),ts=sapBy.get(hit).reduce((a,i)=>a+sapT(i),0);
@@ -264,15 +263,18 @@ function compute(sd,sap,master){
       if(!bun)kt.push('Satuan PZZL (Bun) kosong, selisih tidak dihitung');
       else if(!same)kt.push('Satuan PZZL ('+bun+') berbeda dengan satuan SAP ('+(sapUnit||'campuran')+'), selisih tidak dihitung');
       if(sel!==null&&Math.abs(sel)>0.01)kt.push(qy>0&&Math.abs(qs-2*qy)<0.01?'Qty SAP = 2x Qty PZZL (kemungkinan double)':sel>0?'Qty SAP lebih besar dari Qty PZZL':'Qty PZZL lebih besar dari Qty SAP');
-      ok.push([bc,hit,r[S('Jenis Proses')],r[S('Kode Order')],r[S('Color')],q,bun,qy,bun?su:'',+us.toFixed(2),+ts.toFixed(2),+qs.toFixed(2),sel,kt.join(' ; ')]);
+      const matS=[...new Set(sapBy.get(hit).map(k=>String(sap.rows[k][P('Material')]??'').trim()).filter(Boolean))].join(' ; ');
+      ok.push([bc,hit,r[S('Jenis Proses')],r[S('Kode Order')],r[S('Material')]??'',matS,r[S('Color')],q,bun,qy,bun?su:'',+us.toFixed(2),+ts.toFixed(2),+qs.toFixed(2),sel,kt.join(' ; ')]);
     }else sdOnly.push([...base,list.length?'Batch tidak ada di SAP':'Barcode belum ada di master batch',[note,u0.isM?'Satuan PZZL meter, dikonversi ke yard (1 yard = 0,9144 m)':''].filter(Boolean).join(' ; ')]);
   }
-  const sapOnly=[];
+  const sapOnly=[],bcBy=new Map();
+  for(const[b,c]of master){for(const t of(typeof c==='string'?[c]:c)){const a=bcBy.get(t);if(a===undefined)bcBy.set(t,[b]);else a.push(b)}}
+  const bcOf=t=>{const a=bcBy.get(t)||[];return a.slice(0,20).join(' ; ')+(a.length>20?' (+'+(a.length-20)+' lainnya)':'')};
   sap.rows.forEach((r,i)=>{if(used.has(r[iB]))return;
     const rws=sapBy.get(r[iB])||[i],ket=[];
     if(rws.length>1)ket.push('Batch muncul di '+rws.length+' baris SAP (total qty '+(+rws.reduce((a,k)=>a+sapQty(k),0).toFixed(2))+')');
     if(sapT(i)>0)ket.push('Ada stock in transfer');
-    sapOnly.push([r[P('Material')],r[P('Material Description')],r[iB],+sapU(i).toFixed(2),+sapT(i).toFixed(2),+sapQty(i).toFixed(2),r[iUn],r[P('Storage Location')],r[P('Description of Storage Location')],ket.join(' ; ')])});
+    sapOnly.push([r[P('Material')],r[P('Material Description')],r[iB],bcOf(r[iB]),+sapU(i).toFixed(2),+sapT(i).toFixed(2),+sapQty(i).toFixed(2),r[iUn],r[P('Storage Location')],r[P('Description of Storage Location')],ket.join(' ; ')])});
   return{sdOnly,sapOnly,ok,sdAll,sdHead:sd.head.filter(h=>h!=='Barcode')};
 }
 
@@ -387,16 +389,17 @@ const st=t=>$('#st').textContent=t;
 const nf=n=>n.toLocaleString('id-ID');
 const files={sd:null,sap:null,master:null,grp:null};let grpMap=null,grpInfo='';let masterMap=null,masterInfo='',MTEXT='',MHASMAT=false,MLAST=null;
 const TABS={
-  sdOnly:{t:'Ada di PZZL, tidak ada di SAP',n:'PZZL tidak ada di SAP',h:['Barcode','Batch (master)','Jenis Proses','Trans. Date','Doc. Reff','Kode Order','Material','Color','Grade','Qty PZZL','Satuan PZZL (Bun)','Qty PZZL (konversi)','Satuan konversi','Alasan','Keterangan'],f:2,q:9},
-  sapOnly:{t:'Ada di SAP, tidak ada di PZZL',n:'SAP tidak ada di PZZL',h:['Material','Deskripsi','Batch','Unrestricted','In Transfer','Qty SAP (jumlah)','Unit','Kode Lokasi','Lokasi','Keterangan'],f:8,q:5},
+  sdOnly:{t:'Ada di PZZL, tidak ada di SAP',n:'PZZL tidak ada di SAP',h:['Barcode','Batch (master)','Jenis Proses','Accessories','Trans. Date','Doc. Reff','Kode Order','Material','Lebar','Color','Grade','Qty PZZL','Satuan PZZL (Bun)','Qty PZZL (konversi)','Satuan konversi','Alasan','Keterangan'],f:2,q:11},
+  sapOnly:{t:'Ada di SAP, tidak ada di PZZL',n:'SAP tidak ada di PZZL',h:['Material','Deskripsi','Batch','Barcode','Unrestricted','In Transfer','Qty SAP (jumlah)','Unit','Kode Lokasi','Lokasi','Keterangan'],f:9,q:6},
   det:{t:'Detail material per group (pilih group di filter)',n:'Detail material',h:['Group','Sumber','Material','Deskripsi / variasi kode','Satuan','Qty','Jml baris','Keterangan'],f:0,q:2},
   noG:{t:'Material tidak masuk file grouping',n:'Tidak masuk grouping',h:['Sumber','Material','Deskripsi / variasi kode','Satuan','Qty','Jml baris','Group tebakan (3 angka)','Keterangan'],f:0,q:1},
   grp:{t:'Grouping material (klik baris = lihat material)',n:'Grouping',h:['Group','Satuan','Qty PZZL','SAP Unrestricted','SAP In Transfer','Qty SAP (jumlah)','Selisih (SAP - PZZL)','Status','Jml baris PZZL','Jml baris SAP','Keterangan'],f:7,q:0},
-  ok:{t:'Cocok di keduanya',n:'Cocok',h:['Barcode','Batch','Jenis Proses','Kode Order','Color','Qty PZZL','Satuan PZZL (Bun)','Qty PZZL (konversi)','Satuan konversi','SAP Unrestricted','SAP In Transfer','Qty SAP (jumlah)','Selisih','Keterangan'],f:2,q:5}
+  ok:{t:'Cocok di keduanya',n:'Cocok',h:['Barcode','Batch','Jenis Proses','Kode Order','Material PZZL','Material SAP','Color','Qty PZZL','Satuan PZZL (Bun)','Qty PZZL (konversi)','Satuan konversi','SAP Unrestricted','SAP In Transfer','Qty SAP (jumlah)','Selisih','Keterangan'],f:2,q:7}
 };
-const SELCOL={ok:12,grp:6};let R=null,tab='sdOnly',view=[],shown=0,src={};
+const SELCOL={ok:14,grp:6};let R=null,tab='sdOnly',view=[],shown=0,src={};
 
 // cache master di IndexedDB
+
 const idb=()=>new Promise((ok,er)=>{const q=indexedDB.open('cekstock',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>ok(q.result);q.onerror=()=>er(q.error)});
 const kvGet=async k=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}};
 const kvSet=async(k,v)=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=r;t.onerror=r})}catch(e){}};
@@ -454,7 +457,7 @@ async function loadMaster(f){
   masterMap=buildMasterMap(pairsFromText(text));MTEXT=text;MHASMAT=hasMat;
   const date=new Date().toLocaleString('id-ID');
   masterInfo=nf(masterMap.size)+' barcode (tersimpan '+date+'; file ini menambah '+nf(added)+' data baru'+(filled?', melengkapi '+nf(filled)+' material':'')+', '+nf(oldN)+' data lama tetap)';
-  await kvSet('master',{text,v:hasMat?2:1,date,n:masterMap.size});bkDirty();
+  await kvSet('master',{text,v:hasMat?2:1,date,n:masterMap.size});
   MLAST={added,filled,seen,oldN};
 }
 async function loadGrp(f){
@@ -462,7 +465,7 @@ async function loadGrp(f){
   const sh=await readSheet(f,{cols:[ik,ig]});const rows=await resolve(sh,[ik,ig]);rows.shift();
   const text=rows.filter(r=>r[ik]&&r[ig]!==undefined&&r[ig]!=='').map(r=>String(r[ik]).replace(/[\t\n]/g,' ')+'\t'+r[ig]).join('\n');
   grpMap=buildGroupMap(pairsFromText(text));grpInfo=nf(grpMap.size)+' material (baru diunggah)';
-  await kvSet('grp',{text,date:new Date().toLocaleString('id-ID'),n:grpMap.size});bkDirty();
+  await kvSet('grp',{text,date:new Date().toLocaleString('id-ID'),n:grpMap.size});
 }
 function setTab(k){
   tab=k;document.querySelectorAll('.sum div').forEach(d=>d.classList.toggle('a',d.dataset.k===k));
@@ -473,20 +476,20 @@ function setTab(k){
 }
 function filter(){
   const T=TABS[tab],q=$('#q').value.trim().toLowerCase(),f=$('#flt').value,od=$('#onlyd').checked&&tab==='ok';
-  view=R[tab].filter(r=>(!f||r[T.f]===f)&&(!od||(r[12]!==null&&Math.abs(r[12])>0.01))&&(!q||r.join('|').toLowerCase().includes(q)));
+  view=R[tab].filter(r=>(!f||r[T.f]===f)&&(!od||(r[14]!==null&&Math.abs(r[14])>0.01))&&(!q||r.join('|').toLowerCase().includes(q)));
   shown=0;$('#tb').innerHTML='';more();
 }
 function more(){
   const T=TABS[tab],part=view.slice(shown,shown+300);shown+=part.length;
   $('#tb').insertAdjacentHTML('beforeend',part.map(r=>(tab==='grp'?`<tr class="clk" data-g="${esc(r[0])}">`:'<tr>')+r.map((v,i)=>{
-    const isn=typeof v==='number'||(v===null&&tab==='ok'&&(i===7||i===12));
+    const isn=typeof v==='number'||(v===null&&tab==='ok'&&(i===9||i===14));
     const cls=(isn?'n':'')+(SELCOL[tab]===i&&v?(v<0?' neg':' pos'):'');
     return`<td class="${cls}">${v===null?'-':isn?nf(v):esc(v)}</td>`}).join('')+'</tr>').join(''));
   $('#cnt').textContent='Menampilkan '+nf(shown)+' dari '+nf(view.length)+' baris';
   $('#more').classList.toggle('hid',shown>=view.length);
 }
 function showResult(){
-  const diff=R.ok.filter(r=>r[12]!==null&&Math.abs(r[12])>0.01).length;
+  const diff=R.ok.filter(r=>r[14]!==null&&Math.abs(r[14])>0.01).length;
   $('#sum').innerHTML=Object.keys(TABS).filter(k=>R[k]).map(k=>`<div data-k="${k}"><b>${nf(R[k].length)}</b><span>${TABS[k].t}${k==='ok'?' ('+nf(diff)+' selisih qty)':''}${k==='grp'?' ['+nf(R.grp.filter(r=>r[7]==='SAP kurang dari PZZL').length)+' SAP kurang, '+nf(R.grp.filter(r=>r[7]==='SAP lebih dari PZZL').length)+' SAP lebih]':''}${k==='sdOnly'||k==='ok'?' ['+nf(R[k].filter(r=>String(r[r.length-1]).startsWith('Barcode punya')).length)+' barcode 2 batch]':''}</span></div>`).join('');
   $('#sum').onclick=e=>{const d=e.target.closest('div[data-k]');if(d)setTab(d.dataset.k)};
   $('#res').classList.remove('hid');setTab(tab);
@@ -505,7 +508,19 @@ $('#go').onclick=async()=>{
   }catch(e){st('Gagal: '+e.message)}
   chips();
 };
-$('#clr').onclick=async()=>{if(!confirm('Hapus master batch tersimpan? Pastikan sudah punya file cadangan.'))return;await kvDel('master');masterMap=null;MTEXT='';files.master=null;bkDirty();chips();st('Master tersimpan dihapus.')};
+
+$('#rst').onclick=()=>$('#rstf').click();
+$('#rstf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{st('Membaca cadangan...');let s=f.stream();const h=new Uint8Array(await f.slice(0,2).arrayBuffer());
+    if(h[0]===0x1f&&h[1]===0x8b)s=s.pipeThrough(new DecompressionStream('gzip'));
+    const d=JSON.parse(await new Response(s).text());
+    if(d.app!=='datasap'||(!d.master&&!d.grp))throw new Error('bukan file cadangan Cek PZZL vs SAP');
+    if(!confirm('Pulihkan cadangan tanggal '+(d.dibuat||'?')+'?\nMaster dan grouping di perangkat ini akan diganti dengan isi cadangan.')){st('Dibatalkan.');return}
+    st('Memulihkan data, tunggu sebentar...');
+    if(d.master)await kvSet('master',d.master);if(d.grp)await kvSet('grp',d.grp);
+    alert('Cadangan dipulihkan.');location.reload();
+  }catch(err){st('Gagal memulihkan: '+err.message)}};
+$('#clr').onclick=async()=>{await kvDel('master');masterMap=null;files.master=null;chips();st('Master tersimpan dihapus.')};
 addEventListener('unhandledrejection',e=>st('Gagal: '+((e.reason&&e.reason.message)||e.reason)));
 const save=(blob,name)=>{const l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(l.href),60000)};
 const nowTs=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return{txt:d.toLocaleString('id-ID'),fn:d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())}};
@@ -644,72 +659,7 @@ if('serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('message',e=>{if(e.data==='update')$('#upd').classList.remove('hid')});
 }
 $('#rl').onclick=()=>location.reload();
-
-// ===== Cadangan: master batch + grouping disimpan ke satu file, bisa dipulihkan kapan saja =====
-const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-function bkShow(){
-  const last=ls.get('bk_last'),dirty=ls.get('bk_dirty')==='1',has=!!(MTEXT||grpMap);
-  $('#bkinfo').textContent=!has?'Belum ada master/grouping tersimpan.':last?('Cadangan terakhir: '+last+(dirty?' - ada perubahan setelah itu, disarankan unduh cadangan lagi.':' (data sama dengan cadangan).')):'Belum pernah mengunduh cadangan. Disarankan unduh cadangan master batch & grouping.';
-}
-function bkDirty(){ls.set('bk_dirty','1');bkShow()}
-async function gz(blob){return new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob()}
-$('#bkd').onclick=async()=>{
-  try{
-    const m=await kvGet('master'),g=await kvGet('grp');
-    if(!m&&!g){st('Belum ada master batch atau grouping tersimpan untuk dicadangkan.');return}
-    st('Menyusun file cadangan...');await tick();
-    const t=nowTs();
-    let blob=new Blob([JSON.stringify({app:'datasap',v:1,dibuat:t.txt,master:m||null,grp:g||null})],{type:'application/json'}),ext='json';
-    if(typeof CompressionStream!=='undefined'){blob=await gz(blob);ext='json.gz'}
-    save(blob,'cadangan_datasap_'+t.fn+'.'+ext);
-    ls.set('bk_last',t.txt);ls.set('bk_dirty','0');bkShow();
-    st('Cadangan diunduh ('+(blob.size/1048576).toFixed(1)+' MB): master '+(m?nf(m.n)+' barcode':'kosong')+', grouping '+(g?nf(g.n)+' material':'kosong')+'. Simpan file ini di tempat aman (Drive/flashdisk).');
-  }catch(e){st('Gagal membuat cadangan: '+e.message)}
-};
-$('#bkr').onclick=()=>{$('#fb').value='';$('#fb').click()};
-$('#fb').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{
-    st('Membaca cadangan '+f.name+'...');await tick();
-    const u=new Uint8Array(await f.slice(0,2).arrayBuffer());let txt;
-    if(u[0]===0x1f&&u[1]===0x8b){
-      if(typeof DecompressionStream==='undefined'){st('Browser ini tidak bisa membuka file .gz. Pakai browser yang lebih baru.');return}
-      txt=await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text();
-    }else txt=await f.text();
-    const d=JSON.parse(txt);
-    if(!d||d.app!=='datasap'){st('File "'+f.name+'" bukan file cadangan DATASAP.');return}
-    const out=[];
-    // Master: digabung dengan yang ada sekarang (data sekarang tetap, yang belum ada ditambahkan)
-    if(d.master&&d.master.text){
-      const cur=await kvGet('master'),keep=new Map();let add=0,fill=0;
-      if(cur&&cur.text)for(const[b,t,m]of pairsFromText(cur.text))keep.set(b+'\t'+t,m||'');
-      const before=keep.size;
-      for(const[b,t,m]of pairsFromText(d.master.text)){const k=b+'\t'+t;if(!keep.has(k)){keep.set(k,m||'');add++}else if(!keep.get(k)&&m){keep.set(k,m);fill++}}
-      const parts=[];for(const[k,m]of keep)parts.push(k+'\t'+m);
-      const text=parts.join('\n'),hasMat=d.master.v===2||(cur&&cur.v===2),date=new Date().toLocaleString('id-ID');
-      masterMap=buildMasterMap(pairsFromText(text));MTEXT=text;MHASMAT=!!hasMat;
-      masterInfo=nf(masterMap.size)+' barcode (dipulihkan dari cadangan '+date+')';
-      await kvSet('master',{text,v:hasMat?2:1,date,n:masterMap.size});
-      out.push('master: '+nf(add)+' data ditambahkan'+(fill?', '+nf(fill)+' material dilengkapi':'')+', '+nf(before)+' data yang sudah ada tetap');
-    }
-    // Grouping: data sekarang diutamakan; yang belum ada ditambahkan dari cadangan
-    if(d.grp&&d.grp.text){
-      const cur=await kvGet('grp'),keep=new Map();let add=0;
-      if(cur&&cur.text)for(const[k,g]of pairsFromText(cur.text))keep.set(k,g);
-      const before=keep.size;
-      for(const[k,g]of pairsFromText(d.grp.text))if(!keep.has(k)){keep.set(k,g);add++}
-      const text=[...keep].map(([k,g])=>k+'\t'+g).join('\n');
-      grpMap=buildGroupMap(pairsFromText(text));grpInfo=nf(grpMap.size)+' material (dipulihkan dari cadangan)';
-      await kvSet('grp',{text,date:new Date().toLocaleString('id-ID'),n:grpMap.size});
-      out.push('grouping: '+nf(add)+' data ditambahkan, '+nf(before)+' data yang sudah ada tetap');
-    }
-    if(!out.length){st('File cadangan ini kosong (tidak ada master maupun grouping).');return}
-    ls.set('bk_dirty','1');bkShow();chips();
-    st('Cadangan dipulihkan ('+(d.dibuat||'tanggal tidak diketahui')+') - '+out.join('; ')+'.');
-  }catch(err){st('Gagal memulihkan cadangan: '+err.message)}
-};
-try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){} // minta browser jangan menghapus data aplikasi otomatis
-const VERSI_APP='24 Nov 2026 (cadangan master batch & grouping)';$('#ver').textContent=VERSI_APP;
+const VERSI_APP='16 Des 2026 (sheet PZZL tidak ada di SAP + Accessories) | 11 Des 2026 (sheet Cocok + Material PZZL/SAP, sheet PZZL tidak ada di SAP + Lebar)';$('#ver').textContent=VERSI_APP;
 // Tombol ini membuang simpanan aplikasi lama lalu memuat ulang. Master Batch yang tersimpan TIDAK terhapus.
 $('#upd2').onclick=async e=>{e.preventDefault();st('Memperbarui aplikasi...');
   try{for(const n of await caches.keys())await caches.delete(n);for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()}catch(err){}
@@ -719,7 +669,7 @@ $('#upd2').onclick=async e=>{e.preventDefault();st('Memperbarui aplikasi...');
   if(c){masterMap=buildMasterMap(pairsFromText(c.text));MTEXT=c.text;MHASMAT=c.v===2;masterInfo=nf(c.n)+' barcode (tersimpan '+c.date+')'+(MHASMAT?'':' - tanpa Material, pilih ulang file untuk fitur cari')}
   const g=await kvGet('grp');
   if(g){grpMap=buildGroupMap(pairsFromText(g.text));grpInfo=nf(g.n)+' material (tersimpan '+g.date+')'}
-  chips();bkShow();
+  chips();
 })();
 }
 </script>
